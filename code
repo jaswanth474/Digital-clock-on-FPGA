@@ -1,0 +1,261 @@
+module digital_clock_DE10SOC(
+    input  wire clk,
+    input  wire reset,
+   input wire reset1,
+
+    input  wire mode,      // 0 = Clock, 1 = Stopwatch
+    input  wire stop,      // Only controls stopwatch
+    input  wire cont,
+
+    output reg [6:0] HEX0,
+    output reg [6:0] HEX1,
+    output reg [6:0] HEX2,
+    output reg [6:0] HEX3,
+    output reg [6:0] HEX4,
+    output reg [6:0] HEX5,
+    output reg [5:0] sec,
+    output reg [5:0] min ,
+   output reg [4:0] hr ,
+  output reg [5:0] sw_sec ,
+   output reg [5:0] sw_min 
+
+
+);
+
+    reg [31:0] count = 0;
+    reg clk_1hz = 0;
+    localparam DIVISOR = 2;
+
+    always @(posedge clk or posedge reset) begin
+        if (reset) begin
+            clk_1hz <= 0;
+            count   <= 0;
+        end else begin
+            if (count == DIVISOR - 1) begin
+                clk_1hz <= ~clk_1hz;
+                count   <= 0;
+            end else
+                count <= count + 1;
+        end
+    end
+   
+
+    always @(posedge clk_1hz or posedge reset) begin
+        if (reset) begin
+            hr  <= 10;
+            min <= 40;
+            sec <= 0;
+        end else begin
+            if (sec == 59) begin
+                sec <= 0;
+                if (min == 59) begin
+                    min <= 0;
+                    if (hr == 23)
+                        hr <= 0;
+                    else
+                        hr <= hr + 1;
+                end else
+                    min <= min + 1;
+            end else
+                sec <= sec + 1;
+        end
+    end
+   
+
+    reg sw_run = 0;
+
+    always @(posedge clk_1hz or posedge reset1) begin
+        if (reset1) begin
+            sw_sec <= 0;
+            sw_min <= 0;
+            sw_run <= 0;
+        end else begin
+            
+            // Stop/Continue only affect stopwatch
+            if (stop)
+                sw_run <= 0;
+            else if (mode)
+                sw_run <= 1;
+
+            // Stopwatch counting
+            if (sw_run) begin
+                if (sw_sec == 59) begin
+                    sw_sec <= 0;
+                    sw_min <= sw_min + 1;
+                end else
+                    sw_sec <= sw_sec + 1;
+            end
+        end
+    end
+
+    function [6:0] seg7;
+        input [3:0] val;
+        begin
+            case (val)
+                4'd0: seg7 = 7'b1000000;
+                4'd1: seg7 = 7'b1111001;
+                4'd2: seg7 = 7'b0100100;
+                4'd3: seg7 = 7'b0110000;
+                4'd4: seg7 = 7'b0011001;
+                4'd5: seg7 = 7'b0010010;
+                4'd6: seg7 = 7'b0000010;
+                4'd7: seg7 = 7'b1111000;
+                4'd8: seg7 = 7'b0000000;
+                4'd9: seg7 = 7'b0010000;
+                default: seg7 = 7'b1111111;
+            endcase
+        end
+    endfunction
+
+    // DISPLAY MUX (mode based)
+    // mode = 0 ? Clock
+    // mode = 1 ? Stopwatch
+
+    always @(*) begin
+        if (mode == 0) begin
+            // Show digital clock
+            HEX0 = seg7(sec % 10);
+            HEX1 = seg7(sec / 10);
+            HEX2 = seg7(min % 10);
+            HEX3 = seg7(min / 10);
+            HEX4 = seg7(hr  % 10);
+            HEX5 = seg7(hr  / 10);
+        end else begin
+            // Show stopwatch
+            HEX0 = seg7(sw_sec % 10);
+            HEX1 = seg7(sw_sec / 10);
+            HEX2 = seg7(sw_min % 10);
+            HEX3 = seg7(sw_min / 10);
+            HEX4 = 7'b1111111;   // blank
+            HEX5 = 7'b1111111;   // blank
+        end
+    end
+
+endmodule
+
+//TEST BENCH
+
+`timescale 1ns/1ps
+
+module tb_digital_clock_DE10SOC;
+
+//----------------------------------------------------------
+// DUT Inputs
+//----------------------------------------------------------
+reg clk;
+reg reset;
+reg mode;     // 0 = Clock, 1 = Stopwatch
+reg stop;
+reg cont;
+reg reset1;
+
+
+wire [6:0] HEX0, HEX1, HEX2, HEX3, HEX4, HEX5;
+wire [5:0] sec,min;
+wire [4:0] hr;
+wire [5:0] sw_sec,sw_min;
+
+digital_clock_DE10SOC uut (
+    .clk(clk),
+    .reset(reset),
+    .mode(mode),
+    .stop(stop),
+    .cont(cont),.reset1(reset1),
+    .HEX0(HEX0),
+    .HEX1(HEX1),
+    .HEX2(HEX2),
+    .HEX3(HEX3),
+    .HEX4(HEX4),
+    .HEX5(HEX5),
+     .hr(hr),.sec(sec),.min(min),.sw_sec(sw_sec),.sw_min(sw_min)
+);
+
+
+always #10 clk = ~clk;
+
+
+initial begin
+    $display("===== Simulation Start =====");
+    clk   = 0;
+    reset = 1;
+    mode  = 0;   // Start in clock mode
+    stop  = 0;
+    cont  = 0;
+reset1=1;
+
+    //------------------------------------------
+    // Apply reset
+    //------------------------------------------
+    #100;
+    reset = 0;
+	reset1 = 0;
+    $display("Reset released.");
+
+    //------------------------------------------
+    // Let clock run for some time
+    //------------------------------------------
+    #1000;   // wait to see seconds increment
+
+    //------------------------------------------
+    // Switch to stopwatch mode
+    //------------------------------------------
+    mode = 1;
+    $display("Switched to STOPWATCH mode.");
+    #500;
+    stop = 1;
+#500
+    reset1= 1;
+    #1000 ;
+     
+
+    #3000;
+
+    //------------------------------------------
+    // Start stopwatch
+    //------------------------------------------
+     // pulse
+    $display("Stopwatch STARTED");
+
+  
+
+    //------------------------------------------
+    // Stop stopwatch
+    //------------------------------------------
+    
+    $display("Stopwatch STOPPED");
+
+ 
+
+    //------------------------------------------
+    // Continue stopwatch
+    //------------------------------------------
+   
+    $display("Stopwatch CONTINUED");
+
+     
+
+    //------------------------------------------
+    // Switch back to CLOCK mode
+    //------------------------------------------
+    mode = 0;
+    $display("Switched to CLOCK mode.");
+
+    #500;
+
+    //------------------------------------------
+    // End simulation
+    //------------------------------------------
+    $display("===== Simulation Finished =====");
+    $stop;
+end
+
+//----------------------------------------------------------
+// Monitor Values (hex outputs & mode)
+//----------------------------------------------------------
+initial begin
+    $monitor("Time = %0t   MODE=%0d  HEX={%b %b %b %b %b %b}",
+             $time, mode, HEX5, HEX4, HEX3, HEX2, HEX1, HEX0);
+$finish;
+end
+
+endmodule
